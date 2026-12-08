@@ -23,7 +23,7 @@
 - Zależności: `fastapi`, `uvicorn[standard]`, `sqlalchemy[asyncio]`, `aiosqlite`, `pydantic-settings`.
 - Zależności deweloperskie: `pytest`, `pytest-asyncio`, `httpx`, `ruff`, `ty`.
 - Type checker: ty (`uv run ty check`). Nie używaj mypy.
-- Linter i formatowanie: ruff, reguły `E, F, I, B, UP, ANN, ASYNC, S`. W katalogu `tests/` wyłącz `S101`.
+- Linter i formatowanie: ruff, reguły `E, F, I, B, UP, ANN, ASYNC, S`. W katalogu `tests/` wyłącz `S101`, `S105` i `S106` (`per-file-ignores` dla `tests/**`). Tokeny w testach są sztuczne.
 - Testy: pytest z `asyncio_mode = "auto"`, klient `httpx.AsyncClient` z `ASGITransport`.
 
 ## Definicja ukończenia

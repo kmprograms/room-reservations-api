@@ -40,14 +40,14 @@ flowchart TB
 rezerwacje-api/
 ├── pyproject.toml
 ├── src/rezerwacje/
-│   ├── main.py          # create_app(), app = create_app(), routery, handlery wyjątków, schemat w lifespan
-│   ├── config.py        # Settings (pydantic-settings), DATABASE_URL
-│   ├── db.py            # silnik, sesje, BEGIN IMMEDIATE (ADR-001)
+│   ├── main.py          # create_app(settings), app = create_app(), routery, handlery wyjątków, lifespan: schemat i dispose silnika
+│   ├── config.py        # Settings (pydantic-settings): DATABASE_URL, limit oczekiwania na blokadę (ADR-003)
+│   ├── db.py            # tworzenie silnika i fabryki sesji, BEGIN IMMEDIATE (ADR-001), get_session (ADR-003), bez globalnego silnika
 │   ├── models.py        # modele SQLAlchemy: User, Room, Reservation
 │   ├── schemas.py       # modele Pydantic żądań i odpowiedzi
-│   ├── domain.py        # czyste funkcje: walidacja przedziału, nachodzenie, wyjątki domenowe
+│   ├── domain.py        # czyste funkcje: MIN_DURATION, MAX_DURATION, sprawdzenie przedziału, nachodzenie, wyjątki domenowe
 │   ├── clock.py         # Clock (Protocol) i SystemClock
-│   ├── auth.py          # HTTPBearer, get_current_user (ADR-002)
+│   ├── auth.py          # HTTPBearer, get_current_user (ADR-002, ADR-003)
 │   ├── repository.py    # zapytania do bazy
 │   ├── services.py      # przypadki użycia: utwórz, wylistuj, anuluj
 │   ├── api/
@@ -55,7 +55,7 @@ rezerwacje-api/
 │   │   └── reservations.py
 │   └── seed.py          # dane startowe i tokeny
 └── tests/
-    ├── conftest.py      # baza w tmp_path, FakeClock, klient httpx
+    ├── conftest.py      # aplikacja z bazą w tmp_path, FakeClock, klient httpx, dispose silnika
     ├── test_domain.py
     ├── test_auth.py
     ├── test_rooms.py
@@ -68,12 +68,19 @@ rezerwacje-api/
 - Routery nie zawierają logiki biznesowej. Wywołują funkcje z `services.py`.
 - `domain.py` nie importuje FastAPI ani SQLAlchemy.
 - Bieżący czas pochodzi wyłącznie z `Clock`, wstrzykiwanego jako zależność FastAPI. Testy podmieniają go na `FakeClock` przez `app.dependency_overrides`.
-- REQ-04 do REQ-06 sprawdza schemat Pydantic (`AwareDatetime`, `model_validator`). REQ-07 wymaga zegara, więc sprawdza go serwis i zwraca 422.
-- Wyjątki domenowe są mapowane na kody HTTP w jednym miejscu: handlery wyjątków w `main.py`. `RoomNotFound` i `ReservationNotFound` dają 404. `ReservationConflict` i `ReservationAlreadyStarted` dają 409. `ReservationInPast` daje 422.
+- REQ-04 do REQ-06, REQ-16 i REQ-17 sprawdza schemat Pydantic. Pola `start` i `end` to `AwareDatetime` w trybie ścisłym (`strict=True`). Schemat żądania ma `extra="forbid"`. `room_id` jest liczbą całkowitą w trybie ścisłym. REQ-07 wymaga zegara, więc sprawdza go serwis i zwraca 422.
+- Regułę 15 min i 4 h (REQ-05, REQ-06) zawiera `domain.py`: stałe `MIN_DURATION`, `MAX_DURATION` i czysta funkcja sprawdzająca przedział. Funkcja zgłasza `InvalidInterval` z kodem błędu `end_not_after_start` lub `invalid_duration`. `model_validator` w `schemas.py` wywołuje tę funkcję i zamienia wyjątek na `PydanticCustomError`. FastAPI zwraca wtedy 422 w formacie listy (ADR-003).
+- Wyjątki domenowe są mapowane na kody HTTP w jednym miejscu: handlery wyjątków w `main.py`. `RoomNotFound` i `ReservationNotFound` dają 404. `ReservationConflict` i `ReservationAlreadyStarted` dają 409. `ReservationInPast` daje 422 w formacie listy z jednym elementem o `type` równym `start_in_past` (ADR-003). `OperationalError` z komunikatem "database is locked" daje 503 z nagłówkiem `Retry-After: 1` (REQ-18, ADR-003).
+- Jedno żądanie, jedna sesja, jedna transakcja (ADR-003). `get_current_user` i endpoint dostają tę samą `AsyncSession` z `get_session`. Serwis zatwierdza transakcję jawnie przed zwróceniem wyniku.
 - Sprawdzenie kolizji i zapis rezerwacji odbywają się w jednej transakcji (ADR-001).
-- `ASGITransport` nie uruchamia lifespan, więc w testach schemat tworzy fixture w `conftest.py`.
+- `create_app(settings: Settings | None = None)` tworzy silnik i fabrykę sesji i przechowuje je w `app.state`. `db.py` nie ma globalnego silnika. Lifespan zamyka silnik (`dispose`). Testy tworzą aplikację z bazą w `tmp_path`.
+- `ASGITransport` nie uruchamia lifespan, więc w testach schemat tworzy, a silnik zamyka (`dispose`) fixture w `conftest.py`.
 - Tabele: `users` (`id`, `name`, `token_hash` unikalny), `rooms` (`id`, `name`, `capacity`), `reservations` (`id`, `room_id`, `user_id`, `start`, `end`).
-- Adres bazy pochodzi ze zmiennej środowiskowej `DATABASE_URL`. Wartość domyślna: `sqlite+aiosqlite:///./rezerwacje.db`. Pliki `*.db` są w `.gitignore`.
+  - Klucze obce: `reservations.room_id` do `rooms.id` oraz `reservations.user_id` do `users.id`.
+  - `PRAGMA foreign_keys=ON` w zdarzeniu `connect`, obok ustawień z ADR-001.
+  - Indeksy: `(room_id, start)` dla sprawdzania kolizji, `(user_id, start)` dla listy rezerwacji.
+  - `CHECK (end > start)` jako dodatkowe zabezpieczenie na poziomie bazy.
+- Adres bazy pochodzi ze zmiennej środowiskowej `DATABASE_URL`. Wartość domyślna: `sqlite+aiosqlite:///./rezerwacje.db`. Pliki `*.db` i `*.db-journal` są w `.gitignore`.
 - `seed` usuwa i tworzy tabele od nowa. Dodaje sale "Sala A" (8 osób), "Sala B" (12 osób), "Sala C" (4 osoby) oraz użytkowników "ala" i "bartek". Wypisuje ich tokeny na konsolę.
 
 ## Uruchomienie
@@ -85,3 +92,7 @@ uv run uvicorn rezerwacje.main:app --reload
 ```
 
 Swagger UI: `http://127.0.0.1:8000/docs`, przycisk "Authorize" przyjmuje token z `seed`.
+
+Pakiet nie ma skryptu konsolowego (`[project.scripts]`) ani funkcji `main` w `src/rezerwacje/__init__.py`. Aplikację uruchamia `uvicorn`, a dane startowe `uv run python -m rezerwacje.seed`.
+
+TLS zapewnia reverse proxy przed aplikacją. Jego konfiguracja jest poza zakresem projektu. Lokalnie API działa po HTTP wyłącznie na `127.0.0.1`.

@@ -5,7 +5,7 @@
 
 ## Kontekst
 
-REQ-12 do REQ-14 wymagają wiedzy, kto wysyła żądanie. Logowanie i zarządzanie kontami są poza zakresem (PRD). Pełny OAuth2 z JWT wydłużyłby projekt bez wpływu na główne wymagania.
+REQ-03 oraz REQ-12 do REQ-15 wymagają wiedzy, kto wysyła żądanie. Logowanie i zarządzanie kontami są poza zakresem (PRD). Pełny OAuth2 z JWT wydłużyłby projekt bez wpływu na główne wymagania.
 
 ## Decyzja
 
