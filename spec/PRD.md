@@ -89,6 +89,7 @@ Komunikaty są po angielsku, spójnie z komunikatami Pydantic i FastAPI. Testy s
 | Czas trwania poza 15 min do 4 h (REQ-06) | 422 | lista, `type`: `invalid_duration` |
 | `start` nie jest w przyszłości (REQ-07) | 422 | lista, `type`: `start_in_past` |
 | Niepełna minuta (REQ-16) | 422 | lista, `type`: `not_full_minute` |
+| Data, której nie da się przeliczyć na UTC (REQ-17) | 422 | lista, `type`: `datetime_out_of_range`, `loc` wskazuje pole |
 | Baza zajęta dłużej niż 5 s (REQ-18) | 503 | `{"detail": "Database is busy, retry later"}` |
 
 ## Kryteria sukcesu

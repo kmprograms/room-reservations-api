@@ -58,6 +58,7 @@ Kolejność sprawdzeń przy anulowaniu: REQ-01, REQ-17, REQ-14, REQ-15.
 Przykłady i zakresy dla REQ-17:
 
 - Nieznane pole w treści, np. `user_id`, daje 422.
+- Nieznane parametry zapytania, np. `GET /reservations?foo=1`, są ignorowane. Zasada o nieznanym polu dotyczy tylko treści żądania.
 - Wartość złego typu, np. `room_id` jako tekst `"1"` albo `id` w ścieżce równe `abc`, daje 422.
 - `room_id` i `id` w ścieżce przyjmują wartości od 1 do `2**63 - 1`. Wartość 0, liczba ujemna i liczba większa od `2**63 - 1` dają 422.
 - `offset` przyjmuje wartości od 0 do `2**63 - 1` (REQ-12).

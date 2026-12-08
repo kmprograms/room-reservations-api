@@ -1,0 +1,21 @@
+---
+Przedstaw plan implementacji podzielony na 6 etapów:
+1. konfiguracja projektu,
+2. domena i zegar,
+3. baza danych i dane startowe,
+4. uwierzytelnianie i lista sal,
+5. tworzenie rezerwacji,
+6. lista i anulowanie rezerwacji.
+Przy każdym etapie podaj pliki, wymagania REQ-xx i decyzje ADR-xxx. Nie pisz jeszcze kodu.
+
+---
+Odpowiedzi na pytania z planu wpisałem do spec/. Zobacz je poleceniem git diff -- spec/.
+1. Zgoda na tests/test_config.py i tests/test_db.py.
+2. Nieznane parametry zapytania są ignorowane. Nieznane pole sprawdzamy tylko w treści żądania.
+3. Data spoza zakresu UTC daje 422 z type datetime_out_of_range i loc wskazującym pole.
+Plan zatwierdzony z jedną zmianą: test_req09_overlap_rules w etapie 2 obejmuje też przedziały identyczne.
+Zaktualizuj plan.md:
+- zamień sekcję "Pytania" na "Decyzje" z powyższymi odpowiedziami,
+- dopisz przedziały identyczne do test_req09_overlap_rules,
+- w pierwszym zdaniu zamiast "spec/ z commitu c7c15e6" wpisz "specyfikacja v3".
+Nie zmieniaj spec/ i nie pisz kodu.

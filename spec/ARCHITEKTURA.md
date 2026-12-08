@@ -56,6 +56,8 @@ rezerwacje-api/
 │   └── seed.py          # dane startowe i tokeny
 └── tests/
     ├── conftest.py      # aplikacja z bazą w tmp_path, FakeClock, klient httpx, dispose silnika
+    ├── test_config.py   # Settings: wartości domyślne, DATABASE_URL ze środowiska
+    ├── test_db.py       # UTC w bazie, BEGIN IMMEDIATE, limit blokady, klucze obce, CHECK, seed
     ├── test_domain.py
     ├── test_auth.py
     ├── test_rooms.py
