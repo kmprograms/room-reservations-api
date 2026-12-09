@@ -30,3 +30,6 @@ Przeczytaj AGENTS.md, wszystkie pliki w spec/, plan.md i obecny kod. Wykonaj eta
 
 ---
 Przeczytaj AGENTS.md, wszystkie pliki w spec/, plan.md i obecny kod. Wykonaj etap 3 z plan.md: baza danych i dane startowe. Nie twórz endpointów.
+
+---
+Przeczytaj AGENTS.md, wszystkie pliki w spec/, plan.md i obecny kod. Wykonaj etap 4 z plan.md: uwierzytelnianie i lista sal.

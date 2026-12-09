@@ -1,10 +1,13 @@
-"""Silnik bazy, fabryka sesji i schemat (ADR-001).
+"""Silnik bazy, fabryka sesji, schemat i sesja na żądanie (ADR-001, ADR-003).
 
 Moduł nie ma globalnego silnika. Aplikacja tworzy silnik i fabrykę sesji
 w `create_app` i przechowuje je w `app.state`. Testy tworzą własny silnik
 z bazą w pliku w `tmp_path`.
 """
 
+from collections.abc import AsyncIterator
+
+from fastapi import Request
 from sqlalchemy import Connection, event
 from sqlalchemy.dialects.sqlite.aiosqlite import AsyncAdapt_aiosqlite_connection
 from sqlalchemy.ext.asyncio import (
@@ -76,3 +79,19 @@ async def create_schema(engine: AsyncEngine) -> None:
     """Tworzy brakujące tabele i indeksy. Istniejące dane zostają bez zmian."""
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+
+
+async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
+    """Zależność FastAPI: jedna `AsyncSession` na żądanie (ADR-003).
+
+    FastAPI zapamiętuje wynik zależności w obrębie żądania, więc
+    `get_current_user` i endpoint dostają tę samą sesję i pracują w jednej
+    transakcji `BEGIN IMMEDIATE` (ADR-001). Zatwierdza ją serwis przez jawne
+    `commit()`. Wyjście z `async with` tylko zamyka sesję, co wycofuje
+    niezatwierdzone zmiany i zwalnia blokadę zapisu.
+    """
+    session_factory: async_sessionmaker[AsyncSession] = (
+        request.app.state.session_factory
+    )
+    async with session_factory() as session:
+        yield session

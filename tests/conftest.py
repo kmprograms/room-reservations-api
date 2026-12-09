@@ -1,11 +1,35 @@
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Final
 
+import httpx
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from rezerwacje.auth import hash_token
+from rezerwacje.clock import Clock, get_clock
 from rezerwacje.config import Settings
 from rezerwacje.db import create_engine, create_schema
+from rezerwacje.main import create_app
+from rezerwacje.models import Room, User
+
+NOW: Final = datetime(2027, 1, 15, 8, 0, tzinfo=UTC)
+"""Bieżący czas w scenariuszach z `WYMAGANIA.md`."""
+
+TOKEN_ALI: Final = "TOKEN_ALI"
+TOKEN_BARTKA: Final = "TOKEN_BARTKA"
+
+
+class FakeClock:
+    """Zegar o czasie ustawianym przez test."""
+
+    def __init__(self, now: datetime) -> None:
+        self.current = now
+
+    def now(self) -> datetime:
+        return self.current
 
 
 @pytest.fixture
@@ -29,3 +53,68 @@ async def engine(settings: Settings) -> AsyncIterator[AsyncEngine]:
     await create_schema(db_engine)
     yield db_engine
     await db_engine.dispose()
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock(NOW)
+
+
+@pytest.fixture
+async def app(settings: Settings, clock: FakeClock) -> AsyncIterator[FastAPI]:
+    """Aplikacja z bazą w `tmp_path`, danymi startowymi i `FakeClock`.
+
+    Dane: "Sala A" (id 1), "Sala B" (id 2), użytkownicy "ala" i "bartek".
+    `ASGITransport` nie uruchamia lifespan, więc schemat i `dispose` są tutaj.
+    """
+    application = create_app(settings)
+    db_engine: AsyncEngine = application.state.engine
+    await create_schema(db_engine)
+    session_factory: async_sessionmaker[AsyncSession] = (
+        application.state.session_factory
+    )
+    async with session_factory() as session:
+        session.add_all(
+            [
+                Room(id=1, name="Sala A", capacity=8),
+                Room(id=2, name="Sala B", capacity=12),
+                User(name="ala", token_hash=hash_token(TOKEN_ALI)),
+                User(name="bartek", token_hash=hash_token(TOKEN_BARTKA)),
+            ]
+        )
+        await session.commit()
+
+    async def fake_clock() -> Clock:
+        return clock
+
+    application.dependency_overrides[get_clock] = fake_clock
+    try:
+        yield application
+    finally:
+        await db_engine.dispose()
+
+
+@pytest.fixture
+def session_factory(app: FastAPI) -> async_sessionmaker[AsyncSession]:
+    """Fabryka sesji aplikacji do przygotowania i sprawdzania stanu bazy."""
+    return app.state.session_factory
+
+
+@pytest.fixture
+async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    """Klient bez nagłówka `Authorization`."""
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+
+
+@pytest.fixture
+async def ala(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    """Klient uwierzytelniony tokenem użytkownika "ala"."""
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {TOKEN_ALI}"},
+    ) as c:
+        yield c
