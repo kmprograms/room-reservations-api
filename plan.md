@@ -112,8 +112,9 @@ ADR: ADR-002, ADR-003 (jedna sesja na żądanie razem z `auth.py`, 503, format 4
 Pliki:
 
 - `src/rezerwacje/schemas.py`:
-  - `ReservationCreate`: `extra="forbid"`, `room_id` jako ścisły `int` od 1 do `2**63 - 1`, `start` i `end` jako `AwareDatetime` z `strict=True`,
-  - walidatory pól: pełna minuta (REQ-16, `not_full_minute`), przeliczenie na UTC z błędem 422 przy przepełnieniu (REQ-17, decyzja 3),
+  - `ReservationCreate`: `extra="forbid"`, `room_id` jako ścisły `int` od 1 do `2**63 - 1`, `start` i `end` jako `AwareDatetime` z `BeforeValidator` (decyzja 4),
+  - `BeforeValidator`: tylko tekst (inny typ daje `datetime_type`), kształt RFC 3339 (inny daje `datetime_parsing`), pełna minuta sprawdzana na tekście (REQ-16, `not_full_minute`), bo parser obcina ułamek dłuższy niż 6 cyfr,
+  - `AfterValidator`: przeliczenie na UTC z błędem 422 przy przepełnieniu (REQ-17, decyzja 3),
   - `model_validator(mode="after")`: wywołuje `validate_interval` i zamienia `InvalidInterval` na `PydanticCustomError`,
   - `ReservationOut`: daty w formacie `2027-01-15T09:00:00Z` (REQ-11).
 - `src/rezerwacje/repository.py`: `room_exists`, `find_conflict` (warunek z REQ-09 w SQL dla jednej sali, indeks `(room_id, start)`), `add_reservation`.
@@ -128,25 +129,35 @@ Testy (czas z `FakeClock`: 2027-01-15 08:00 UTC, "ala" ma salę 1 od 09:00 do 10
 - `test_req03_same_user_can_overlap_in_other_room`
 - `test_req04_datetime_without_timezone_is_rejected`
 - `test_req04_number_instead_of_datetime_is_rejected`
-- `test_req04_invalid_datetime_text_is_rejected`
+- `test_req04_invalid_datetime_text_is_rejected`: m.in. `"1800000000"`, spacja zamiast `T`, `+0100`
+- `test_req04_impossible_datetime_is_rejected`: miesiąc 13, 30 lutego, godzina 24
+- `test_req04_req17_missing_field_is_rejected`
+- `test_req04_iso_8601_variants_are_accepted`: bez sekund, `-00:00`, `+05:30`
 - `test_req05_end_not_after_start_is_rejected`: równe i wcześniejsze, dokładnie jeden błąd
 - `test_req05_rules_apply_after_utc_conversion`
 - `test_req06_duration_bounds`: 15 min i 4 h dają 201, 14 min i 4 h 1 min dają 422 `invalid_duration`
 - `test_req07_start_not_in_future_is_rejected`: start równy i wcześniejszy od bieżącego czasu, kształt listy
+- `test_req07_start_1min_after_now_is_accepted`
+- `test_req07_schema_errors_are_reported_before_start_in_past`
 - `test_req07_is_checked_before_req08`
-- `test_req08_unknown_room_returns_404`
+- `test_req08_unknown_room_returns_404`: także `2**63 - 1`
 - `test_req09_touching_reservation_is_accepted`
-- `test_req09_overlapping_reservation_is_rejected`: 09:30 do 10:30, 08:30 do 09:30, 09:15 do 09:45, 08:30 do 10:30
+- `test_req09_overlapping_reservation_is_rejected`: 09:30 do 10:30, 08:30 do 09:30, 09:15 do 09:45, 08:30 do 10:30, 09:00 do 10:00
 - `test_req09_overlap_with_ongoing_reservation_is_rejected`: bieżący czas 09:30
+- `test_req09_same_user_cannot_overlap_own_reservation`
 - `test_req10_concurrent_identical_requests_create_one_reservation`: 10 żądań, jedno 201, dziewięć 409, jeden wiersz w bazie
 - `test_req10_concurrent_partial_overlaps_create_one_reservation`: 5 przedziałów z `WYMAGANIA.md`, jedno 201, cztery 409
 - `test_req11_datetimes_are_converted_to_utc_with_z_suffix`
-- `test_req16_seconds_or_fractions_are_rejected`: sekundy i ułamki w `start` i `end`
+- `test_req16_seconds_or_fractions_are_rejected`: sekundy i ułamki w `start` i `end`, także `.0000001`
+- `test_req16_zero_seconds_and_fractions_are_accepted`
 - `test_req17_invalid_body_is_rejected`: `user_id`, `room_id` jako `"1"`, 0, -1, `2**63`, data `9999-12-31T23:00:00-05:00`
+- `test_req17_body_must_be_json_object`
 - `test_req01_auth_is_checked_before_body_validation`
 - `test_req01_malformed_json_returns_422_before_auth`
 
 Testy REQ-10 używają bazy w pliku w `tmp_path` i `asyncio.gather`.
+
+Decyzja 4 (podjęta w trakcie etapu 5): FastAPI 0.165 waliduje treść przez `validate_python`, więc `AwareDatetime` ze `strict=True` odrzucał każdy tekst. Tryb ścisły dla JSON przyjmował z kolei tekst `"1800000000"` jako znacznik czasu Unix, wbrew REQ-04. Zamiast `strict=True` działa `BeforeValidator` z kształtem RFC 3339.
 
 Wymagania: REQ-01 (kolejność), REQ-03 do REQ-11, REQ-16, REQ-17.
 ADR: ADR-001 (sprawdzenie kolizji i zapis w jednej transakcji), ADR-003 (format 422, jawny `commit`).
