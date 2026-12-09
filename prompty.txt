@@ -19,3 +19,6 @@ Zaktualizuj plan.md:
 - dopisz przedziały identyczne do test_req09_overlap_rules,
 - w pierwszym zdaniu zamiast "spec/ z commitu c7c15e6" wpisz "specyfikacja v3".
 Nie zmieniaj spec/ i nie pisz kodu.
+
+---
+Przeczytaj AGENTS.md, wszystkie pliki w spec/ i plan.md. Wykonaj etap 1 z plan.md: konfiguracja projektu. Zależności dodaj poleceniami uv add i uv add --dev. Poza config.py nie pisz logiki aplikacji.
