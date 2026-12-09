@@ -20,6 +20,8 @@ NOW: Final = datetime(2027, 1, 15, 8, 0, tzinfo=UTC)
 
 TOKEN_ALI: Final = "TOKEN_ALI"
 TOKEN_BARTKA: Final = "TOKEN_BARTKA"
+ALA_ID: Final = 1
+BARTEK_ID: Final = 2
 
 
 class FakeClock:
@@ -64,7 +66,8 @@ def clock() -> FakeClock:
 async def app(settings: Settings, clock: FakeClock) -> AsyncIterator[FastAPI]:
     """Aplikacja z bazą w `tmp_path`, danymi startowymi i `FakeClock`.
 
-    Dane: "Sala A" (id 1), "Sala B" (id 2), użytkownicy "ala" i "bartek".
+    Dane: "Sala A" (id 1), "Sala B" (id 2), użytkownicy "ala" (id 1)
+    i "bartek" (id 2).
     `ASGITransport` nie uruchamia lifespan, więc schemat i `dispose` są tutaj.
     """
     application = create_app(settings)
@@ -78,8 +81,12 @@ async def app(settings: Settings, clock: FakeClock) -> AsyncIterator[FastAPI]:
             [
                 Room(id=1, name="Sala A", capacity=8),
                 Room(id=2, name="Sala B", capacity=12),
-                User(name="ala", token_hash=hash_token(TOKEN_ALI)),
-                User(name="bartek", token_hash=hash_token(TOKEN_BARTKA)),
+                User(id=ALA_ID, name="ala", token_hash=hash_token(TOKEN_ALI)),
+                User(
+                    id=BARTEK_ID,
+                    name="bartek",
+                    token_hash=hash_token(TOKEN_BARTKA),
+                ),
             ]
         )
         await session.commit()
@@ -100,21 +107,32 @@ def session_factory(app: FastAPI) -> async_sessionmaker[AsyncSession]:
     return app.state.session_factory
 
 
+def make_client(app: FastAPI, token: str | None = None) -> httpx.AsyncClient:
+    """Tworzy klienta aplikacji, z tokenem Bearer albo bez nagłówka `Authorization`."""
+    headers = {"Authorization": f"Bearer {token}"} if token is not None else {}
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers=headers,
+    )
+
+
 @pytest.fixture
 async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     """Klient bez nagłówka `Authorization`."""
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+    async with make_client(app) as c:
         yield c
 
 
 @pytest.fixture
 async def ala(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     """Klient uwierzytelniony tokenem użytkownika "ala"."""
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(
-        transport=transport,
-        base_url="http://test",
-        headers={"Authorization": f"Bearer {TOKEN_ALI}"},
-    ) as c:
+    async with make_client(app, TOKEN_ALI) as c:
+        yield c
+
+
+@pytest.fixture
+async def bartek(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    """Klient uwierzytelniony tokenem użytkownika "bartek"."""
+    async with make_client(app, TOKEN_BARTKA) as c:
         yield c
