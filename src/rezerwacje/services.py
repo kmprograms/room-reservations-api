@@ -6,6 +6,7 @@ IMMEDIATE` (ADR-001).
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,12 +14,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from rezerwacje import repository
 from rezerwacje.clock import Clock
 from rezerwacje.domain import (
+    ReservationAlreadyStarted,
     ReservationConflict,
     ReservationInPast,
+    ReservationNotFound,
     RoomNotFound,
     has_started,
 )
 from rezerwacje.models import Reservation, Room
+
+
+@dataclass(frozen=True, slots=True)
+class ReservationPage:
+    """Strona rezerwacji użytkownika i liczba wszystkich jego rezerwacji (REQ-12)."""
+
+    items: Sequence[Reservation]
+    total: int
 
 
 async def list_rooms(session: AsyncSession) -> Sequence[Room]:
@@ -60,3 +71,50 @@ async def create_reservation(
     )
     await session.commit()
     return reservation
+
+
+async def list_reservations(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    limit: int,
+    offset: int,
+) -> ReservationPage:
+    """Zwraca stronę rezerwacji użytkownika i ich łączną liczbę (REQ-12).
+
+    Lista obejmuje rezerwacje minione, trwające i przyszłe. Strona i liczba
+    pochodzą z jednej transakcji, więc opisują ten sam stan bazy.
+    """
+    items = await repository.list_user_reservations(
+        session,
+        user_id,
+        limit=limit,
+        offset=offset,
+    )
+    total = await repository.count_user_reservations(session, user_id)
+    await session.commit()
+    return ReservationPage(items=items, total=total)
+
+
+async def cancel_reservation(
+    session: AsyncSession,
+    clock: Clock,
+    *,
+    user_id: int,
+    reservation_id: int,
+) -> None:
+    """Usuwa własną rezerwację, która jeszcze się nie rozpoczęła (REQ-13).
+
+    Serwis sprawdza kolejno REQ-14 i REQ-15. Brak rezerwacji i cudza
+    rezerwacja dają ten sam wyjątek, więc odpowiedź nie ujawnia istnienia
+    cudzych rezerwacji. Odczyt i usunięcie odbywają się w jednej transakcji
+    z `BEGIN IMMEDIATE`. Z dwóch równoczesnych anulowań drugie nie znajdzie
+    już rezerwacji (ADR-001).
+    """
+    reservation = await repository.get_reservation(session, reservation_id)
+    if reservation is None or reservation.user_id != user_id:
+        raise ReservationNotFound
+    if has_started(reservation.start, clock.now()):
+        raise ReservationAlreadyStarted
+    await repository.delete_reservation(session, reservation)
+    await session.commit()

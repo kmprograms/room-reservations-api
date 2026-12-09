@@ -20,7 +20,16 @@ from pydantic_core import PydanticCustomError
 from rezerwacje.domain import InvalidInterval, validate_interval
 
 MAX_ID: Final = 2**63 - 1
-"""Największa wartość `INTEGER` w SQLite. Górna granica identyfikatorów (REQ-17)."""
+"""Największa wartość `INTEGER` w SQLite.
+
+Górna granica identyfikatorów (REQ-17) i parametru `offset` (REQ-12).
+"""
+
+DEFAULT_LIMIT: Final = 20
+"""Domyślna liczba rezerwacji na stronie listy (REQ-12)."""
+
+MAX_LIMIT: Final = 100
+"""Największa liczba rezerwacji na stronie listy (REQ-12)."""
 
 _ISO_8601_DATETIME: Final = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}"
@@ -160,3 +169,14 @@ class ReservationOut(BaseModel):
     room_id: int
     start: ResponseDateTime
     end: ResponseDateTime
+
+
+class ReservationList(BaseModel):
+    """Strona listy rezerwacji użytkownika (REQ-12).
+
+    `total` to liczba wszystkich rezerwacji użytkownika, niezależnie od `limit`
+    i `offset`.
+    """
+
+    items: list[ReservationOut]
+    total: int

@@ -6,7 +6,7 @@ Funkcje nie zatwierdzają transakcji. Robi to serwis (ADR-003).
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rezerwacje.models import Reservation, Room, User
@@ -65,3 +65,48 @@ async def add_reservation(
     session.add(reservation)
     await session.flush()
     return reservation
+
+
+async def list_user_reservations(
+    session: AsyncSession,
+    user_id: int,
+    *,
+    limit: int,
+    offset: int,
+) -> Sequence[Reservation]:
+    """Zwraca stronę rezerwacji użytkownika (REQ-12).
+
+    Sortowanie: `start` rosnąco, a przy równym `start` `id` rosnąco. Zapytanie
+    korzysta z indeksu `(user_id, start)`.
+    """
+    result = await session.scalars(
+        select(Reservation)
+        .where(Reservation.user_id == user_id)
+        .order_by(Reservation.start, Reservation.id)
+        .limit(limit)
+        .offset(offset)
+    )
+    return result.all()
+
+
+async def count_user_reservations(session: AsyncSession, user_id: int) -> int:
+    """Zwraca liczbę wszystkich rezerwacji użytkownika (REQ-12)."""
+    result = await session.execute(
+        select(func.count())
+        .select_from(Reservation)
+        .where(Reservation.user_id == user_id)
+    )
+    return result.scalar_one()
+
+
+async def get_reservation(
+    session: AsyncSession,
+    reservation_id: int,
+) -> Reservation | None:
+    """Zwraca rezerwację o podanym `id` albo `None`, bez względu na właściciela."""
+    return await session.get(Reservation, reservation_id)
+
+
+async def delete_reservation(session: AsyncSession, reservation: Reservation) -> None:
+    """Oznacza rezerwację do usunięcia. Usuwa ją z bazy `commit` w serwisie."""
+    await session.delete(reservation)

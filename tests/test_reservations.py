@@ -1,5 +1,5 @@
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Final
 
 import httpx
@@ -58,6 +58,48 @@ async def stored(
         return [(r.room_id, r.user_id, r.start, r.end) for r in result]
 
 
+async def insert(
+    session_factory: async_sessionmaker[AsyncSession],
+    *rows: tuple[int, int, datetime, datetime],
+) -> list[int]:
+    """Zapisuje rezerwacje `(room_id, user_id, start, end)` z pominięciem API.
+
+    Zwraca ich `id` w kolejności zapisu.
+    """
+    async with session_factory() as session:
+        reservations = [
+            Reservation(room_id=room_id, user_id=user_id, start=start, end=end)
+            for room_id, user_id, start, end in rows
+        ]
+        session.add_all(reservations)
+        await session.commit()
+        return [reservation.id for reservation in reservations]
+
+
+def consecutive(user_id: int, count: int) -> list[tuple[int, int, datetime, datetime]]:
+    """Zwraca `count` stykających się 15-minutowych rezerwacji sali 2 od 10:00."""
+    step = timedelta(minutes=15)
+    return [
+        (2, user_id, utc(10) + i * step, utc(10) + (i + 1) * step) for i in range(count)
+    ]
+
+
+async def list_own(client: httpx.AsyncClient, **params: int) -> httpx.Response:
+    return await client.get("/reservations", params=params)
+
+
+async def cancel(
+    client: httpx.AsyncClient, reservation_id: int | str
+) -> httpx.Response:
+    return await client.delete(f"/reservations/{reservation_id}")
+
+
+def listed_ids(response: httpx.Response) -> list[int]:
+    """Zwraca `id` rezerwacji z odpowiedzi 200 na `GET /reservations`."""
+    assert response.status_code == 200
+    return [item["id"] for item in response.json()["items"]]
+
+
 EXISTING: Final = (1, ALA_ID, utc(9), utc(10))
 """Rezerwacja z założeń scenariuszy w `WYMAGANIA.md`."""
 
@@ -65,30 +107,21 @@ EXISTING: Final = (1, ALA_ID, utc(9), utc(10))
 @pytest.fixture(autouse=True)
 async def ala_reservation(session_factory: async_sessionmaker[AsyncSession]) -> int:
     """Założenia z `WYMAGANIA.md`: "ala" ma rezerwację sali 1 od 09:00 do 10:00."""
-    room_id, user_id, start, end = EXISTING
-    async with session_factory() as session:
-        reservation = Reservation(
-            room_id=room_id,
-            user_id=user_id,
-            start=start,
-            end=end,
-        )
-        session.add(reservation)
-        await session.commit()
-        return reservation.id
+    [reservation_id] = await insert(session_factory, EXISTING)
+    return reservation_id
 
 
 # REQ-01: kolejność sprawdzeń
 
+UNAUTHENTICATED: Final = [
+    pytest.param({}, id="no-header"),
+    pytest.param({"Authorization": "Bearer NIEZNANY"}, id="unknown-token"),
+    pytest.param({"Authorization": "Basic TOKEN_ALI"}, id="other-scheme"),
+]
+"""Nagłówki żądań bez poprawnego uwierzytelnienia (REQ-01)."""
 
-@pytest.mark.parametrize(
-    "headers",
-    [
-        pytest.param({}, id="no-header"),
-        pytest.param({"Authorization": "Bearer NIEZNANY"}, id="unknown-token"),
-        pytest.param({"Authorization": "Basic TOKEN_ALI"}, id="other-scheme"),
-    ],
-)
+
+@pytest.mark.parametrize("headers", UNAUTHENTICATED)
 @pytest.mark.parametrize(
     "payload",
     [
@@ -125,6 +158,34 @@ async def test_req01_malformed_json_returns_422_before_auth(
     )
 
     assert [error_type for error_type, _ in errors(response)] == ["json_invalid"]
+
+
+@pytest.mark.parametrize("headers", UNAUTHENTICATED)
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        pytest.param("GET", "/reservations", id="list"),
+        pytest.param("GET", "/reservations?limit=0", id="limit-0"),
+        pytest.param("GET", "/reservations?limit=abc", id="limit-text"),
+        pytest.param("GET", "/reservations?offset=-1", id="offset-negative"),
+        pytest.param("DELETE", "/reservations/1", id="cancel"),
+        pytest.param("DELETE", "/reservations/abc", id="id-text"),
+        pytest.param("DELETE", "/reservations/0", id="id-0"),
+    ],
+)
+async def test_req01_auth_is_checked_before_query_and_path_validation(
+    client: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    headers: dict[str, str],
+    method: str,
+    url: str,
+) -> None:
+    response = await client.request(method, url, headers=headers)
+
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert response.json() == {"detail": "Not authenticated"}
+    assert await stored(session_factory) == [EXISTING]
 
 
 # REQ-03: utworzenie rezerwacji
@@ -592,6 +653,291 @@ async def test_req11_datetimes_are_converted_to_utc_with_z_suffix(
     assert stored_end == datetime.fromisoformat(expected_end)
 
 
+async def test_req11_list_returns_utc_with_z_suffix(
+    ala: httpx.AsyncClient,
+    ala_reservation: int,
+) -> None:
+    created = await reserve(
+        ala,
+        "2027-01-15T12:00:00+01:00",
+        "2027-01-15T12:30:00+01:00",
+    )
+
+    response = await list_own(ala)
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [
+            {"id": ala_reservation, "room_id": 1, "start": at(9), "end": at(10)},
+            {
+                "id": created.json()["id"],
+                "room_id": 1,
+                "start": "2027-01-15T11:00:00Z",
+                "end": "2027-01-15T11:30:00Z",
+            },
+        ],
+        "total": 2,
+    }
+
+
+# REQ-12: lista rezerwacji
+
+
+async def test_req12_returns_only_own_reservations(
+    ala: httpx.AsyncClient,
+    bartek: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    ala_reservation: int,
+) -> None:
+    [bartek_reservation] = await insert(
+        session_factory,
+        (2, BARTEK_ID, utc(9), utc(10)),
+    )
+
+    ala_response = await list_own(ala)
+    bartek_response = await list_own(bartek)
+
+    assert listed_ids(ala_response) == [ala_reservation]
+    assert ala_response.json()["total"] == 1
+    assert listed_ids(bartek_response) == [bartek_reservation]
+    assert bartek_response.json()["total"] == 1
+
+
+async def test_req12_sorted_by_start_then_id(
+    ala: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    ala_reservation: int,
+) -> None:
+    # Kolejność zapisu różni się od oczekiwanej. Przy równym `start` sortowanie
+    # po sali albo po końcu rezerwacji dałoby inną kolejność niż po `id`.
+    room_2_at_12, room_1_at_11, room_1_at_12 = await insert(
+        session_factory,
+        (2, ALA_ID, utc(12), utc(13)),
+        (1, ALA_ID, utc(11), utc(12)),
+        (1, ALA_ID, utc(12), utc(12, 30)),
+    )
+
+    response = await list_own(ala)
+
+    assert listed_ids(response) == [
+        ala_reservation,
+        room_1_at_11,
+        room_2_at_12,
+        room_1_at_12,
+    ]
+
+
+async def test_req12_includes_past_ongoing_and_future(
+    ala: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    clock: FakeClock,
+    ala_reservation: int,
+) -> None:
+    clock.current = utc(9, 30)
+    past, future = await insert(
+        session_factory,
+        (1, ALA_ID, utc(7), utc(8)),
+        (1, ALA_ID, utc(11), utc(12)),
+    )
+
+    response = await list_own(ala)
+
+    assert listed_ids(response) == [past, ala_reservation, future]
+
+
+async def test_req12_total_ignores_limit_and_offset(
+    ala: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    created = await insert(session_factory, *consecutive(ALA_ID, 4))
+
+    response = await list_own(ala, limit=2, offset=1)
+
+    assert listed_ids(response) == created[:2]
+    assert response.json()["total"] == 5
+
+
+async def test_req12_default_limit_is_20(
+    ala: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    ala_reservation: int,
+) -> None:
+    created = await insert(session_factory, *consecutive(ALA_ID, 24))
+
+    response = await list_own(ala)
+
+    assert listed_ids(response) == [ala_reservation, *created[:19]]
+    assert response.json()["total"] == 25
+
+
+@pytest.mark.parametrize("limit", [1, 100])
+async def test_req12_limit_bounds_are_accepted(
+    ala: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    ala_reservation: int,
+    limit: int,
+) -> None:
+    created = await insert(session_factory, *consecutive(ALA_ID, 100))
+
+    response = await list_own(ala, limit=limit)
+
+    assert listed_ids(response) == [ala_reservation, *created][:limit]
+    assert response.json()["total"] == 101
+
+
+@pytest.mark.parametrize("offset", [1, 5, MAX_ID])
+async def test_req12_offset_beyond_total_returns_empty_items(
+    ala: httpx.AsyncClient,
+    offset: int,
+) -> None:
+    response = await list_own(ala, offset=offset)
+
+    assert response.status_code == 200
+    assert response.json() == {"items": [], "total": 1}
+
+
+async def test_req12_user_without_reservations_gets_empty_list(
+    bartek: httpx.AsyncClient,
+) -> None:
+    response = await list_own(bartek)
+
+    assert response.status_code == 200
+    assert response.json() == {"items": [], "total": 0}
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        pytest.param(
+            {"limit": 0},
+            ("greater_than_equal", ["query", "limit"]),
+            id="limit-0",
+        ),
+        pytest.param(
+            {"limit": 101},
+            ("less_than_equal", ["query", "limit"]),
+            id="limit-101",
+        ),
+        pytest.param(
+            {"offset": -1},
+            ("greater_than_equal", ["query", "offset"]),
+            id="offset-negative",
+        ),
+        pytest.param(
+            {"offset": MAX_ID + 1},
+            ("less_than_equal", ["query", "offset"]),
+            id="offset-2-pow-63",
+        ),
+    ],
+)
+async def test_req12_limit_and_offset_out_of_range_are_rejected(
+    ala: httpx.AsyncClient,
+    params: dict[str, int],
+    expected: ErrorItem,
+) -> None:
+    response = await list_own(ala, **params)
+
+    assert errors(response) == [expected]
+
+
+# REQ-13: anulowanie rezerwacji
+
+
+@pytest.mark.parametrize("now", [utc(8), utc(8, 59)], ids=["08:00", "08:59"])
+async def test_req13_own_future_reservation_is_deleted(
+    ala: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    clock: FakeClock,
+    ala_reservation: int,
+    now: datetime,
+) -> None:
+    clock.current = now
+
+    response = await cancel(ala, ala_reservation)
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert await stored(session_factory) == []
+
+
+async def test_req13_req14_concurrent_cancel_gives_204_and_404(
+    ala: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    ala_reservation: int,
+) -> None:
+    responses = await asyncio.gather(
+        cancel(ala, ala_reservation),
+        cancel(ala, ala_reservation),
+    )
+
+    assert sorted(response.status_code for response in responses) == [204, 404]
+    assert await stored(session_factory) == []
+
+
+# REQ-14: brak rezerwacji i cudza rezerwacja
+
+
+@pytest.mark.parametrize("missing_id", [999, MAX_ID])
+async def test_req14_missing_and_foreign_reservation_give_identical_404(
+    bartek: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    ala_reservation: int,
+    missing_id: int,
+) -> None:
+    foreign = await cancel(bartek, ala_reservation)
+    missing = await cancel(bartek, missing_id)
+
+    assert foreign.status_code == missing.status_code == 404
+    assert foreign.json() == {"detail": "Reservation not found"}
+    assert foreign.content == missing.content
+    assert await stored(session_factory) == [EXISTING]
+
+
+@pytest.mark.parametrize(
+    "now",
+    [utc(9), utc(9, 30), utc(10, 30)],
+    ids=["start-equals-now", "ongoing", "finished"],
+)
+async def test_req14_is_checked_before_req15(
+    bartek: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    clock: FakeClock,
+    ala_reservation: int,
+    now: datetime,
+) -> None:
+    clock.current = now
+
+    response = await cancel(bartek, ala_reservation)
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Reservation not found"}
+    assert await stored(session_factory) == [EXISTING]
+
+
+# REQ-15: rezerwacja już się rozpoczęła
+
+
+@pytest.mark.parametrize(
+    "now",
+    [utc(9), utc(9, 30), utc(10, 30)],
+    ids=["start-equals-now", "ongoing", "finished"],
+)
+async def test_req15_started_reservation_cannot_be_cancelled(
+    ala: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    clock: FakeClock,
+    ala_reservation: int,
+    now: datetime,
+) -> None:
+    clock.current = now
+
+    response = await cancel(ala, ala_reservation)
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Reservation has already started"}
+    assert await stored(session_factory) == [EXISTING]
+
+
 # REQ-16: pełne minuty
 
 
@@ -702,3 +1048,61 @@ async def test_req17_body_must_be_json_object(
     response = await post(bartek, payload)
 
     assert [loc for _, loc in errors(response)] == [["body"]]
+
+
+# REQ-17: poprawność parametrów zapytania i ścieżki
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        pytest.param("limit=abc", ("int_parsing", ["query", "limit"]), id="limit-text"),
+        pytest.param(
+            "limit=1.5", ("int_parsing", ["query", "limit"]), id="limit-float"
+        ),
+        pytest.param(
+            "offset=abc",
+            ("int_parsing", ["query", "offset"]),
+            id="offset-text",
+        ),
+    ],
+)
+async def test_req17_invalid_query_parameter_type_is_rejected(
+    ala: httpx.AsyncClient,
+    query: str,
+    expected: ErrorItem,
+) -> None:
+    response = await ala.get(f"/reservations?{query}")
+
+    assert errors(response) == [expected]
+
+
+async def test_req17_unknown_query_parameter_is_ignored(
+    ala: httpx.AsyncClient,
+    ala_reservation: int,
+) -> None:
+    response = await ala.get("/reservations", params={"foo": "1"})
+
+    assert listed_ids(response) == [ala_reservation]
+
+
+@pytest.mark.parametrize(
+    ("reservation_id", "expected_type"),
+    [
+        pytest.param("abc", "int_parsing", id="text"),
+        pytest.param("1.5", "int_parsing", id="float"),
+        pytest.param(0, "greater_than_equal", id="zero"),
+        pytest.param(-1, "greater_than_equal", id="negative"),
+        pytest.param(MAX_ID + 1, "less_than_equal", id="2-pow-63"),
+    ],
+)
+async def test_req17_invalid_reservation_id_is_rejected(
+    ala: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    reservation_id: int | str,
+    expected_type: str,
+) -> None:
+    response = await cancel(ala, reservation_id)
+
+    assert errors(response) == [(expected_type, ["path", "id"])]
+    assert await stored(session_factory) == [EXISTING]

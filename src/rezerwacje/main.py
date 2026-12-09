@@ -14,16 +14,27 @@ from sqlalchemy.exc import OperationalError
 from rezerwacje.api import reservations, rooms
 from rezerwacje.config import Settings
 from rezerwacje.db import create_engine, create_schema, create_session_factory
-from rezerwacje.domain import ReservationConflict, ReservationInPast, RoomNotFound
+from rezerwacje.domain import (
+    ReservationAlreadyStarted,
+    ReservationConflict,
+    ReservationInPast,
+    ReservationNotFound,
+    RoomNotFound,
+)
 
 DATABASE_LOCKED: Final = "database is locked"
 """Komunikat SQLite po przekroczeniu limitu oczekiwania na blokadę (REQ-18)."""
 
 DOMAIN_ERRORS: Final[Mapping[type[Exception], tuple[int, str]]] = {
     RoomNotFound: (status.HTTP_404_NOT_FOUND, "Room not found"),
+    ReservationNotFound: (status.HTTP_404_NOT_FOUND, "Reservation not found"),
     ReservationConflict: (
         status.HTTP_409_CONFLICT,
         "Room is already reserved for this time",
+    ),
+    ReservationAlreadyStarted: (
+        status.HTTP_409_CONFLICT,
+        "Reservation has already started",
     ),
 }
 """Wyjątki domenowe z odpowiedzią `{"detail": "tekst"}`: kod HTTP i tekst.

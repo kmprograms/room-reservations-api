@@ -37,3 +37,6 @@ Przeczytaj AGENTS.md, wszystkie pliki w spec/, plan.md i obecny kod. Wykonaj eta
 
 ---
 Przeczytaj AGENTS.md, wszystkie pliki w spec/, plan.md i obecny kod. Wykonaj etap 5 z plan.md: tworzenie rezerwacji.
+
+---
+Przeczytaj AGENTS.md, wszystkie pliki w spec/, plan.md i obecny kod. Wykonaj etap 6 z plan.md: lista i anulowanie rezerwacji.
