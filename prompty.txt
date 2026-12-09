@@ -22,3 +22,8 @@ Nie zmieniaj spec/ i nie pisz kodu.
 
 ---
 Przeczytaj AGENTS.md, wszystkie pliki w spec/ i plan.md. Wykonaj etap 1 z plan.md: konfiguracja projektu. Zależności dodaj poleceniami uv add i uv add --dev. Poza config.py nie pisz logiki aplikacji.
+
+---
+Przeczytaj AGENTS.md, wszystkie pliki w spec/, plan.md i obecny kod. Wykonaj etap 2 z plan.md: domena i zegar. Nie twórz bazy ani endpointów.
+- Testy REQ-05 i REQ-06 sprawdzają kod błędu w InvalidInterval, a nie treść komunikatu.
+- Testy has_started obejmują też start późniejszy niż now. Wynik to False.
