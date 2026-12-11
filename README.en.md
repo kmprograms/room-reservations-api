@@ -11,7 +11,7 @@
 
 ---
 
-# rezerwacje
+# room-reservations-api
 
 A small FastAPI HTTP API that lets employees book conference rooms without double bookings.
 

@@ -11,7 +11,7 @@
 
 ---
 
-# rezerwacje
+# room-reservations-api
 
 Małe API HTTP w FastAPI, w którym pracownicy rezerwują sale konferencyjne bez podwójnych rezerwacji.
 
