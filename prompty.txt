@@ -40,3 +40,6 @@ Przeczytaj AGENTS.md, wszystkie pliki w spec/, plan.md i obecny kod. Wykonaj eta
 
 ---
 Przeczytaj AGENTS.md, wszystkie pliki w spec/, plan.md i obecny kod. Wykonaj etap 6 z plan.md: lista i anulowanie rezerwacji.
+
+---
+Przeczytaj AGENTS.md, wszystkie pliki w spec/ i obecny kod. Porównaj kod ze specyfikacją. Nie zmieniaj plików. Wypisz każdą rozbieżność z odwołaniem do REQ-xx albo ADR-xxx oraz każde miejsce, w którym kod robi coś, czego specyfikacja nie opisuje.
